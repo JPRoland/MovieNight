@@ -12,6 +12,7 @@ import {
   Film,
   Loader2,
   Lock,
+  RotateCcw,
   Send,
   Trash2,
   Trophy,
@@ -20,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { hasHostAccess, isAdmin as isAdminRole } from "@/lib/auth/roles";
 import type { PollDetails } from "@/lib/polls/rules";
 import { cn } from "@/lib/utils";
 import type { UserRole } from "@/types/database";
@@ -28,6 +30,7 @@ interface PollVotingViewProps {
   initialDetails: PollDetails;
   currentUserId: string | null;
   currentUserRole: UserRole | null;
+  currentUserBanned?: boolean;
 }
 
 function formatUtcTimestamp(iso: string | null): string {
@@ -49,6 +52,7 @@ export function PollVotingView({
   initialDetails,
   currentUserId,
   currentUserRole,
+  currentUserBanned = false,
 }: PollVotingViewProps) {
   const router = useRouter();
   const [details, setDetails] = useState<PollDetails>(initialDetails);
@@ -56,6 +60,7 @@ export function PollVotingView({
   const [votingOptionId, setVotingOptionId] = useState<string | null>(null);
   const [isMutatingPoll, setIsMutatingPoll] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmDeletePoll, setConfirmDeletePoll] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,7 +71,8 @@ export function PollVotingView({
 
   const { poll, options, totalVotes, userVotedOptionId, winners, isTie } =
     details;
-  const isHost = currentUserRole === "host";
+  const isHost = hasHostAccess(currentUserRole) && !currentUserBanned;
+  const isAdmin = isAdminRole(currentUserRole) && !currentUserBanned;
 
   async function handleCopyShareLink() {
     try {
@@ -142,7 +148,7 @@ export function PollVotingView({
     }
   }
 
-  async function handlePollAction(action: "publish" | "close") {
+  async function handlePollAction(action: "publish" | "close" | "reopen") {
     setError(null);
     setIsMutatingPoll(true);
 
@@ -168,7 +174,7 @@ export function PollVotingView({
     }
   }
 
-  async function handleDeleteDraft() {
+  async function handleDeletePoll() {
     setError(null);
     setIsMutatingPoll(true);
 
@@ -179,14 +185,14 @@ export function PollVotingView({
 
       if (!response.ok) {
         const payload = (await response.json()) as { error?: string };
-        setError(payload.error ?? "Failed to delete draft poll.");
+        setError(payload.error ?? "Failed to delete poll.");
         return;
       }
 
       router.push("/polls");
       router.refresh();
     } catch {
-      setError("Network error while deleting draft poll.");
+      setError("Network error while deleting poll.");
     } finally {
       setIsMutatingPoll(false);
     }
@@ -280,7 +286,7 @@ export function PollVotingView({
                     variant="destructive"
                     size="sm"
                     disabled={isMutatingPoll}
-                    onClick={handleDeleteDraft}
+                    onClick={handleDeletePoll}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete
@@ -323,6 +329,59 @@ export function PollVotingView({
                   >
                     <Lock className="h-3.5 w-3.5" />
                     Close Poll
+                  </Button>
+                )
+              )}
+
+              {isAdmin && poll.status === "closed" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isMutatingPoll}
+                  onClick={() => handlePollAction("reopen")}
+                >
+                  {isMutatingPoll ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
+                  Reopen Poll
+                </Button>
+              )}
+
+              {isAdmin && poll.status !== "draft" && (
+                confirmDeletePoll ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={isMutatingPoll}
+                      onClick={handleDeletePoll}
+                    >
+                      Confirm Delete
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isMutatingPoll}
+                      onClick={() => setConfirmDeletePoll(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-rose-400"
+                    onClick={() => setConfirmDeletePoll(true)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Poll
                   </Button>
                 )
               )}
@@ -480,7 +539,7 @@ export function PollVotingView({
                     </div>
                   )}
 
-                  {poll.status === "open" && currentUserId && (
+                  {poll.status === "open" && currentUserId && !currentUserBanned && (
                     <div className="flex items-center gap-2">
                       {isUserChoice ? (
                         <>

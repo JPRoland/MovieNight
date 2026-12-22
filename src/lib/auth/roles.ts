@@ -1,6 +1,14 @@
 import type { User } from "@supabase/supabase-js";
 import type { UserRole } from "@/types/database";
 
+export function isAdmin(role: UserRole | null | undefined): boolean {
+  return role === "admin";
+}
+
+export function hasHostAccess(role: UserRole | null | undefined): boolean {
+  return role === "host" || role === "admin";
+}
+
 export function parseHostDiscordIds(raw: string | undefined): Set<string> {
   if (!raw) {
     return new Set();
@@ -15,19 +23,21 @@ export function parseHostDiscordIds(raw: string | undefined): Set<string> {
 
 /**
  * Resolves the role to assign during Discord OAuth sign-in.
- * - Users listed in HOST_DISCORD_IDS are always granted 'host'.
- * - Existing 'host' users retain their role even if not listed in env.
- * - All other users default to 'member'.
+ * Precedence:
+ * 1. ADMIN_DISCORD_IDS or existing 'admin' role -> 'admin'
+ * 2. HOST_DISCORD_IDS or existing 'host' role -> 'host'
+ * 3. Otherwise -> 'member'
  */
 export function resolveBootstrapRole(
   discordId: string,
   existingRole: UserRole | null | undefined,
-  hostIds: Set<string>
+  hostIds: Set<string>,
+  adminIds: Set<string> = new Set()
 ): UserRole {
-  if (hostIds.has(discordId)) {
-    return "host";
+  if (adminIds.has(discordId) || existingRole === "admin") {
+    return "admin";
   }
-  if (existingRole === "host") {
+  if (hostIds.has(discordId) || existingRole === "host") {
     return "host";
   }
   return "member";
@@ -76,7 +86,8 @@ export function extractDiscordIdentity(user: User): DiscordIdentity {
   return {
     discordId: String(rawDiscordId),
     username: String(rawUsername),
-    avatarUrl: typeof rawAvatar === "string" && rawAvatar.length > 0 ? rawAvatar : null,
+    avatarUrl:
+      typeof rawAvatar === "string" && rawAvatar.length > 0 ? rawAvatar : null,
   };
 }
 
@@ -85,20 +96,23 @@ export interface RoleChangeInput {
   actorId: string;
   targetId: string;
   targetCurrentRole: UserRole;
+  targetIsBanned: boolean;
   newRole: UserRole;
-  totalHostCount: number;
+  totalActiveAdminCount: number;
 }
 
-export type RoleChangeValidation =
+export type AdminMutationValidation =
   | { ok: true }
   | { ok: false; status: number; error: string };
 
-export function validateRoleChange(input: RoleChangeInput): RoleChangeValidation {
-  if (input.actorRole !== "host") {
+export function validateRoleChange(
+  input: RoleChangeInput
+): AdminMutationValidation {
+  if (!isAdmin(input.actorRole)) {
     return {
       ok: false,
       status: 403,
-      error: "Only hosts can manage member roles.",
+      error: "Only admins can manage member roles.",
     };
   }
 
@@ -107,14 +121,60 @@ export function validateRoleChange(input: RoleChangeInput): RoleChangeValidation
   }
 
   if (
-    input.targetCurrentRole === "host" &&
-    input.newRole === "member" &&
-    input.totalHostCount <= 1
+    input.targetCurrentRole === "admin" &&
+    !input.targetIsBanned &&
+    input.newRole !== "admin" &&
+    input.totalActiveAdminCount <= 1
   ) {
     return {
       ok: false,
       status: 400,
-      error: "Cannot demote the last remaining host.",
+      error: "Cannot demote the last active admin.",
+    };
+  }
+
+  return { ok: true };
+}
+
+export interface BanChangeInput {
+  actorRole: UserRole;
+  actorId: string;
+  targetId: string;
+  targetCurrentRole: UserRole;
+  targetIsBanned: boolean;
+  nextIsBanned: boolean;
+  totalActiveAdminCount: number;
+}
+
+export function validateBanChange(
+  input: BanChangeInput
+): AdminMutationValidation {
+  if (!isAdmin(input.actorRole)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Only admins can suspend or unsuspend members.",
+    };
+  }
+
+  if (input.actorId === input.targetId && input.nextIsBanned) {
+    return {
+      ok: false,
+      status: 400,
+      error: "You cannot suspend your own account.",
+    };
+  }
+
+  if (
+    input.targetCurrentRole === "admin" &&
+    !input.targetIsBanned &&
+    input.nextIsBanned &&
+    input.totalActiveAdminCount <= 1
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Cannot suspend the last active admin.",
     };
   }
 
@@ -124,7 +184,9 @@ export function validateRoleChange(input: RoleChangeInput): RoleChangeValidation
 /**
  * Ensures post-login redirect targets are strictly same-origin relative paths.
  */
-export function sanitizeRedirectPath(nextPath: string | null | undefined): string {
+export function sanitizeRedirectPath(
+  nextPath: string | null | undefined
+): string {
   if (!nextPath || !nextPath.startsWith("/") || nextPath.startsWith("//")) {
     return "/";
   }

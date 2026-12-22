@@ -1,4 +1,5 @@
 import type { User } from "@supabase/supabase-js";
+import { hasHostAccess, isAdmin } from "@/lib/auth/roles";
 import { isSupabaseConfigured } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile } from "@/types/database";
@@ -51,14 +52,31 @@ export async function requireAuth(): Promise<{ user: User; profile: Profile }> {
     throw new AuthError("Authentication required.", 401);
   }
 
+  if (profile.is_banned) {
+    throw new AuthError(
+      "Your account has been suspended from Movie Night.",
+      403
+    );
+  }
+
   return { user, profile };
 }
 
 export async function requireHost(): Promise<{ user: User; profile: Profile }> {
   const { user, profile } = await requireAuth();
 
-  if (profile.role !== "host") {
-    throw new AuthError("Host permissions required.", 403);
+  if (!hasHostAccess(profile.role)) {
+    throw new AuthError("Host or admin permissions required.", 403);
+  }
+
+  return { user, profile };
+}
+
+export async function requireAdmin(): Promise<{ user: User; profile: Profile }> {
+  const { user, profile } = await requireAuth();
+
+  if (!isAdmin(profile.role)) {
+    throw new AuthError("Admin permissions required.", 403);
   }
 
   return { user, profile };

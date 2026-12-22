@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Shield, Vote } from "lucide-react";
+import { Plus, ShieldCheck, Vote } from "lucide-react";
 import { RoleBadge } from "@/components/layout/role-badge";
 import { SuggestionBoard } from "@/components/suggestions/suggestion-board";
 import { Badge } from "@/components/ui/badge";
@@ -10,13 +10,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { hasHostAccess, isAdmin } from "@/lib/auth/roles";
 import { getCurrentSession } from "@/lib/auth/session";
 import { isSupabaseConfigured } from "@/lib/env";
+import { getCommunitySettings } from "@/lib/settings/service";
 import {
   parseSuggestionSort,
   parseSuggestionTab,
 } from "@/lib/suggestions/rules";
 import { listSuggestions } from "@/lib/suggestions/service";
+import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -30,12 +33,33 @@ export default async function HomePage({
   const sortBy = parseSuggestionSort(params.sort);
 
   const supabaseReady = isSupabaseConfigured();
-  const { profile } = await getCurrentSession();
+  const [{ profile }, settings] = await Promise.all([
+    getCurrentSession(),
+    getCommunitySettings(),
+  ]);
+
   const suggestions = await listSuggestions({
     status: activeTab,
     sortBy,
     currentUserId: profile?.id ?? null,
   });
+
+  let userActiveSuggestionCount = 0;
+  if (profile && supabaseReady) {
+    if (activeTab === "active") {
+      userActiveSuggestionCount = suggestions.filter(
+        (item) => item.suggested_by === profile.id
+      ).length;
+    } else {
+      const supabase = await createClient();
+      const { count } = await supabase
+        .from("suggestions")
+        .select("id", { count: "exact", head: true })
+        .eq("suggested_by", profile.id)
+        .eq("status", "active");
+      userActiveSuggestionCount = count ?? 0;
+    }
+  }
 
   return (
     <div className="space-y-8">
@@ -55,11 +79,20 @@ export default async function HomePage({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {profile?.role === "host" && (
-            <Link href="/host/members">
+          {isAdmin(profile?.role) && (
+            <Link href="/admin">
               <Button variant="secondary">
-                <Shield className="h-4 w-4" />
-                Manage Members
+                <ShieldCheck className="h-4 w-4" />
+                Admin Console
+              </Button>
+            </Link>
+          )}
+
+          {hasHostAccess(profile?.role) && !profile?.is_banned && (
+            <Link href="/polls/new">
+              <Button variant="secondary">
+                <Plus className="h-4 w-4" />
+                New Poll
               </Button>
             </Link>
           )}
@@ -98,6 +131,12 @@ export default async function HomePage({
         sortBy={sortBy}
         currentUserId={profile?.id ?? null}
         currentUserRole={profile?.role ?? null}
+        currentUserBanned={profile?.is_banned ?? false}
+        userActiveSuggestionCount={userActiveSuggestionCount}
+        maxActiveSuggestionsPerUser={settings.max_active_suggestions_per_user}
+        exemptStaffFromSuggestionLimit={
+          settings.exempt_staff_from_suggestion_limit
+        }
       />
     </div>
   );

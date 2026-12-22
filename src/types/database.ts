@@ -1,4 +1,4 @@
-export type UserRole = "member" | "host";
+export type UserRole = "member" | "host" | "admin";
 
 export type SuggestionStatus = "active" | "watched" | "archived";
 
@@ -10,8 +10,35 @@ export interface Profile {
   username: string;
   avatar_url: string | null;
   role: UserRole;
+  is_banned: boolean;
+  banned_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface CommunitySettings {
+  id: number;
+  max_active_suggestions_per_user: number | null;
+  exempt_staff_from_suggestion_limit: boolean;
+  max_active_upvotes_per_user: number | null;
+  resuggestion_cooldown_days: number;
+  default_poll_duration_hours: number;
+  min_poll_options: number;
+  max_poll_options: number;
+  default_ai_threshold: number;
+  ai_matching_enabled: boolean;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actor_id: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface Suggestion {

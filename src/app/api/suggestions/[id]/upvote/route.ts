@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { AuthError, requireAuth } from "@/lib/auth/session";
+import { getCommunitySettings } from "@/lib/settings/service";
+import { checkUpvoteQuota } from "@/lib/suggestions/rules";
 import { createClient } from "@/lib/supabase/server";
 import type { Suggestion } from "@/types/database";
 
@@ -55,6 +57,36 @@ async function handleUpvoteMutation(
     }
 
     if (action === "add") {
+      const settings = await getCommunitySettings();
+      if (settings.max_active_upvotes_per_user !== null) {
+        const { data: existingVote } = await supabase
+          .from("suggestion_upvotes")
+          .select("suggestion_id")
+          .eq("suggestion_id", suggestionId)
+          .eq("user_id", profile.id)
+          .maybeSingle();
+
+        if (!existingVote) {
+          const { data: activeRows } = await supabase
+            .from("suggestion_upvotes")
+            .select("suggestion_id, suggestions!inner(status)")
+            .eq("user_id", profile.id)
+            .eq("suggestions.status", "active");
+
+          const quotaCheck = checkUpvoteQuota({
+            activeUpvoteCount: (activeRows ?? []).length,
+            maxActiveUpvotesPerUser: settings.max_active_upvotes_per_user,
+          });
+
+          if (!quotaCheck.allowed) {
+            return NextResponse.json(
+              { error: quotaCheck.error },
+              { status: 400 }
+            );
+          }
+        }
+      }
+
       const { error: upsertError } = await supabase
         .from("suggestion_upvotes")
         .upsert(
@@ -66,6 +98,16 @@ async function handleUpvoteMutation(
         );
 
       if (upsertError) {
+        if (upsertError.code === "P0003") {
+          return NextResponse.json(
+            {
+              error:
+                upsertError.message ||
+                "You have reached the active upvote limit.",
+            },
+            { status: 400 }
+          );
+        }
         return NextResponse.json(
           { error: "Failed to add upvote." },
           { status: 500 }

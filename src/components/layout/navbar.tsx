@@ -1,8 +1,10 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Film, LogOut, Shield, Vote } from "lucide-react";
+import { Film, LogOut, ShieldCheck, Vote } from "lucide-react";
 import { RoleBadge } from "@/components/layout/role-badge";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isAdmin } from "@/lib/auth/roles";
 import type { Profile } from "@/types/database";
 
 interface NavbarProps {
@@ -38,13 +40,13 @@ export function Navbar({ profile }: NavbarProps) {
               <Vote className="h-3.5 w-3.5" />
               Polls
             </Link>
-            {profile?.role === "host" && (
+            {isAdmin(profile?.role) && (
               <Link
-                href="/host/members"
+                href="/admin"
                 className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
-                <Shield className="h-3.5 w-3.5" />
-                Members
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Admin
               </Link>
             )}
           </nav>
@@ -72,6 +74,14 @@ export function Navbar({ profile }: NavbarProps) {
                   {profile.username}
                 </span>
                 <RoleBadge role={profile.role} />
+                {profile.is_banned && (
+                  <Badge
+                    variant="outline"
+                    className="border-rose-500/40 bg-rose-500/15 text-rose-300"
+                  >
+                    Suspended
+                  </Badge>
+                )}
               </div>
 
               <form action="/auth/signout" method="post">

@@ -111,6 +111,18 @@ describe("validatePollOptions", () => {
     expect(
       validatePollOptions([makeOptionInput(10), makeOptionInput(20)]).ok
     ).toBe(true);
+    expect(
+      validatePollOptions(
+        [makeOptionInput(1), makeOptionInput(2)],
+        { minOptions: 3, maxOptions: 6 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePollOptions(
+        [makeOptionInput(1), makeOptionInput(2), makeOptionInput(3)],
+        { minOptions: 3, maxOptions: 6 }
+      ).ok
+    ).toBe(true);
   });
 });
 

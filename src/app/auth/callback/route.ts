@@ -4,7 +4,7 @@ import {
   resolveBootstrapRole,
   sanitizeRedirectPath,
 } from "@/lib/auth/roles";
-import { getHostDiscordIds } from "@/lib/env";
+import { getAdminDiscordIds, getHostDiscordIds } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { UserRole } from "@/types/database";
@@ -27,6 +27,7 @@ export async function GET(request: NextRequest) {
 
   const identity = extractDiscordIdentity(data.user);
   const hostIds = getHostDiscordIds();
+  const adminIds = getAdminDiscordIds();
 
   try {
     const admin = createAdminClient();
@@ -39,7 +40,8 @@ export async function GET(request: NextRequest) {
     const role = resolveBootstrapRole(
       identity.discordId,
       existingProfile?.role ?? null,
-      hostIds
+      hostIds,
+      adminIds
     );
 
     const { error: upsertError } = await admin.from("profiles").upsert(

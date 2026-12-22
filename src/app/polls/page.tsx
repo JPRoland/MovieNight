@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { hasHostAccess } from "@/lib/auth/roles";
 import { getCurrentSession } from "@/lib/auth/session";
 import { listPolls } from "@/lib/polls/service";
 
@@ -29,7 +30,7 @@ function formatUtcDate(iso: string | null): string {
 export default async function PollsDirectoryPage() {
   const { profile } = await getCurrentSession();
   const polls = await listPolls({ viewerRole: profile?.role ?? null });
-  const isHost = profile?.role === "host";
+  const isHost = hasHostAccess(profile?.role) && !profile?.is_banned;
 
   return (
     <div className="space-y-6">

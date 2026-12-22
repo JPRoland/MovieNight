@@ -6,9 +6,11 @@ import { useRouter } from "next/navigation";
 import { Clock, Film, Flame, Plus, Search } from "lucide-react";
 import { SuggestionCard } from "@/components/suggestions/suggestion-card";
 import { TmdbSearchDialog } from "@/components/suggestions/tmdb-search-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  checkSuggestionQuota,
   sortSuggestions,
   type SuggestionBoardTab,
   type SuggestionSortOption,
@@ -22,6 +24,10 @@ interface SuggestionBoardProps {
   sortBy: SuggestionSortOption;
   currentUserId: string | null;
   currentUserRole: UserRole | null;
+  currentUserBanned?: boolean;
+  userActiveSuggestionCount?: number;
+  maxActiveSuggestionsPerUser?: number | null;
+  exemptStaffFromSuggestionLimit?: boolean;
 }
 
 export function SuggestionBoard({
@@ -30,11 +36,21 @@ export function SuggestionBoard({
   sortBy,
   currentUserId,
   currentUserRole,
+  currentUserBanned = false,
+  userActiveSuggestionCount = 0,
+  maxActiveSuggestionsPerUser = null,
+  exemptStaffFromSuggestionLimit = true,
 }: SuggestionBoardProps) {
   const router = useRouter();
   const [suggestions, setSuggestions] =
     useState<SuggestionWithMeta[]>(initialSuggestions);
   const [prevInitial, setPrevInitial] = useState(initialSuggestions);
+  const [activeCountUsed, setActiveCountUsed] = useState(
+    userActiveSuggestionCount
+  );
+  const [prevActiveCount, setPrevActiveCount] = useState(
+    userActiveSuggestionCount
+  );
   const [filterText, setFilterText] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +59,29 @@ export function SuggestionBoard({
     setPrevInitial(initialSuggestions);
     setSuggestions(initialSuggestions);
   }
+
+  if (prevActiveCount !== userActiveSuggestionCount) {
+    setPrevActiveCount(userActiveSuggestionCount);
+    setActiveCountUsed(userActiveSuggestionCount);
+  }
+
+  const quota = useMemo(() => {
+    if (!currentUserId || !currentUserRole) {
+      return null;
+    }
+    return checkSuggestionQuota({
+      activeCount: activeCountUsed,
+      maxActiveSuggestionsPerUser,
+      exemptStaffFromSuggestionLimit,
+      actorRole: currentUserRole,
+    });
+  }, [
+    currentUserId,
+    currentUserRole,
+    activeCountUsed,
+    maxActiveSuggestionsPerUser,
+    exemptStaffFromSuggestionLimit,
+  ]);
 
   const displayedSuggestions = useMemo(() => {
     const query = filterText.trim().toLowerCase();
@@ -57,11 +96,15 @@ export function SuggestionBoard({
     return sortSuggestions(filtered, sortBy);
   }, [suggestions, filterText, sortBy]);
 
-  function navigateBoard(nextTab: SuggestionBoardTab, nextSort: SuggestionSortOption) {
+  function navigateBoard(
+    nextTab: SuggestionBoardTab,
+    nextSort: SuggestionSortOption
+  ) {
     router.push(`/?tab=${nextTab}&sort=${nextSort}`);
   }
 
   function handleSuggestionCreated(created: SuggestionWithMeta) {
+    setActiveCountUsed((prev) => prev + 1);
     if (activeTab === "active") {
       setSuggestions((prev) => [created, ...prev]);
     } else {
@@ -121,6 +164,7 @@ export function SuggestionBoard({
 
   async function handleArchive(suggestionId: string) {
     setError(null);
+    const target = suggestions.find((item) => item.id === suggestionId);
 
     try {
       const response = await fetch(`/api/suggestions/${suggestionId}`, {
@@ -133,6 +177,9 @@ export function SuggestionBoard({
         return;
       }
 
+      if (target && target.suggested_by === currentUserId) {
+        setActiveCountUsed((prev) => Math.max(0, prev - 1));
+      }
       setSuggestions((prev) => prev.filter((item) => item.id !== suggestionId));
       router.refresh();
     } catch {
@@ -140,8 +187,20 @@ export function SuggestionBoard({
     }
   }
 
+  const canSuggest = Boolean(
+    currentUserId && !currentUserBanned && (quota?.allowed ?? true)
+  );
+
   return (
     <div className="space-y-5">
+      {currentUserBanned && (
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+          Your account has been suspended by an admin. You can still view the
+          board and poll results, but submitting suggestions, upvoting, and
+          voting are disabled.
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-border bg-card p-1">
@@ -183,6 +242,15 @@ export function SuggestionBoard({
               Newest
             </Button>
           </div>
+
+          {quota && quota.limit !== null && !currentUserBanned && (
+            <Badge
+              variant={quota.allowed ? "outline" : "default"}
+              className="h-7 px-2.5"
+            >
+              Suggestions: {quota.used}/{quota.limit}
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -197,7 +265,18 @@ export function SuggestionBoard({
           </div>
 
           {currentUserId ? (
-            <Button type="button" onClick={() => setDialogOpen(true)}>
+            <Button
+              type="button"
+              disabled={!canSuggest}
+              title={
+                currentUserBanned
+                  ? "Account suspended"
+                  : quota && !quota.allowed
+                    ? quota.error
+                    : "Search TMDB and suggest a movie"
+              }
+              onClick={() => setDialogOpen(true)}
+            >
               <Plus className="h-4 w-4" />
               Suggest Movie
             </Button>
@@ -208,6 +287,13 @@ export function SuggestionBoard({
           )}
         </div>
       </div>
+
+      {quota && !quota.allowed && !currentUserBanned && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          {quota.error} Remove one of your active suggestions or wait for a win
+          to free up a slot.
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
@@ -241,6 +327,7 @@ export function SuggestionBoard({
               suggestion={suggestion}
               currentUserId={currentUserId}
               currentUserRole={currentUserRole}
+              currentUserBanned={currentUserBanned}
               onToggleUpvote={handleToggleUpvote}
               onArchive={handleArchive}
             />

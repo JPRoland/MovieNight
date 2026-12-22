@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { pollOptionInputSchema } from "@/app/api/polls/route";
+import { isAdmin } from "@/lib/auth/roles";
 import { AuthError, requireHost } from "@/lib/auth/session";
 import { validatePollDeadline, validatePollOptions } from "@/lib/polls/rules";
+import { getCommunitySettings, recordAdminAuditLog } from "@/lib/settings/service";
 import { createClient } from "@/lib/supabase/server";
 import type { Poll } from "@/types/database";
 
@@ -13,6 +15,10 @@ const paramsSchema = z.object({
 const patchPollSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("close"),
+  }),
+  z.object({
+    action: z.literal("reopen"),
+    closesAt: z.string().nullable().optional(),
   }),
   z.object({
     action: z.literal("publish"),
@@ -35,7 +41,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireHost();
+    const { profile } = await requireHost();
     const rawParams = await context.params;
     const parsedParams = paramsSchema.safeParse(rawParams);
 
@@ -73,6 +79,7 @@ export async function PATCH(
     }
 
     const body = parsedBody.data;
+    const settings = await getCommunitySettings();
 
     if (body.action === "close") {
       if (existingPoll.status === "draft") {
@@ -97,6 +104,63 @@ export async function PATCH(
       return NextResponse.json({ poll: closedPoll });
     }
 
+    if (body.action === "reopen") {
+      if (!isAdmin(profile.role)) {
+        return NextResponse.json(
+          { error: "Only admins can reopen closed polls." },
+          { status: 403 }
+        );
+      }
+
+      if (existingPoll.status !== "closed") {
+        return NextResponse.json(
+          { error: "Only closed polls can be reopened." },
+          { status: 400 }
+        );
+      }
+
+      const defaultNextDeadline = new Date(
+        Date.now() + settings.default_poll_duration_hours * 60 * 60 * 1000
+      ).toISOString();
+      const deadlineCheck = validatePollDeadline(
+        body.closesAt || defaultNextDeadline
+      );
+      if (!deadlineCheck.ok) {
+        return NextResponse.json(
+          { error: deadlineCheck.error },
+          { status: 400 }
+        );
+      }
+
+      const { data: reopenedPoll, error: reopenError } = await supabase.rpc(
+        "reopen_poll",
+        {
+          target_poll_id: pollId,
+          next_closes_at: deadlineCheck.closesAtIso,
+        }
+      );
+
+      if (reopenError || !reopenedPoll) {
+        return NextResponse.json(
+          { error: reopenError?.message ?? "Failed to reopen poll." },
+          { status: 500 }
+        );
+      }
+
+      await recordAdminAuditLog({
+        actorId: profile.id,
+        action: "poll_reopen",
+        targetType: "poll",
+        targetId: pollId,
+        details: {
+          title: existingPoll.title,
+          closesAt: deadlineCheck.closesAtIso,
+        },
+      });
+
+      return NextResponse.json({ poll: reopenedPoll });
+    }
+
     if (existingPoll.status !== "draft") {
       return NextResponse.json(
         { error: "Only draft polls can be edited or published." },
@@ -105,7 +169,10 @@ export async function PATCH(
     }
 
     if (body.options) {
-      const optionsCheck = validatePollOptions(body.options);
+      const optionsCheck = validatePollOptions(body.options, {
+        minOptions: settings.min_poll_options,
+        maxOptions: settings.max_poll_options,
+      });
       if (!optionsCheck.ok) {
         return NextResponse.json(
           { error: optionsCheck.error },
@@ -166,9 +233,20 @@ export async function PATCH(
         .select("id", { count: "exact", head: true })
         .eq("poll_id", pollId);
 
-      if ((optionCount ?? 0) < 2) {
+      const countVal = optionCount ?? 0;
+      if (countVal < settings.min_poll_options) {
         return NextResponse.json(
-          { error: "Select at least 2 movies before publishing." },
+          {
+            error: `Select at least ${settings.min_poll_options} movies before publishing.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (countVal > settings.max_poll_options) {
+        return NextResponse.json(
+          {
+            error: `A poll can include at most ${settings.max_poll_options} movies.`,
+          },
           { status: 400 }
         );
       }
@@ -257,7 +335,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireHost();
+    const { profile } = await requireHost();
     const rawParams = await context.params;
     const parsedParams = paramsSchema.safeParse(rawParams);
 
@@ -270,9 +348,9 @@ export async function DELETE(
 
     const { data: poll, error: fetchError } = await supabase
       .from("polls")
-      .select("id, status")
+      .select("id, title, status")
       .eq("id", pollId)
-      .maybeSingle<Pick<Poll, "id" | "status">>();
+      .maybeSingle<Pick<Poll, "id" | "title" | "status">>();
 
     if (fetchError) {
       return NextResponse.json(
@@ -285,10 +363,10 @@ export async function DELETE(
       return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     }
 
-    if (poll.status !== "draft") {
+    if (poll.status !== "draft" && !isAdmin(profile.role)) {
       return NextResponse.json(
-        { error: "Only draft polls can be deleted." },
-        { status: 400 }
+        { error: "Only admins can delete published or closed polls." },
+        { status: 403 }
       );
     }
 
@@ -299,9 +377,22 @@ export async function DELETE(
 
     if (deleteError) {
       return NextResponse.json(
-        { error: "Failed to delete draft poll." },
+        { error: "Failed to delete poll." },
         { status: 500 }
       );
+    }
+
+    if (poll.status !== "draft") {
+      await recordAdminAuditLog({
+        actorId: profile.id,
+        action: "poll_delete",
+        targetType: "poll",
+        targetId: pollId,
+        details: {
+          title: poll.title,
+          previousStatus: poll.status,
+        },
+      });
     }
 
     return NextResponse.json({ deletedId: pollId });

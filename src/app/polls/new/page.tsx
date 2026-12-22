@@ -10,8 +10,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { hasHostAccess } from "@/lib/auth/roles";
 import { getCurrentSession } from "@/lib/auth/session";
 import { getPollDetails } from "@/lib/polls/service";
+import { getCommunitySettings } from "@/lib/settings/service";
 import { listSuggestions } from "@/lib/suggestions/service";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +30,7 @@ export default async function NewPollPage({
     redirect("/login?next=/polls/new");
   }
 
-  if (profile.role !== "host") {
+  if (!hasHostAccess(profile.role) || profile.is_banned) {
     return (
       <Card className="mx-auto max-w-lg">
         <CardHeader>
@@ -37,7 +39,9 @@ export default async function NewPollPage({
             Host Access Required
           </CardTitle>
           <CardDescription>
-            Only community hosts can create and publish movie night polls.
+            {profile.is_banned
+              ? "Your account is currently suspended."
+              : "Only community hosts and admins can create and publish movie night polls."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -49,11 +53,14 @@ export default async function NewPollPage({
     );
   }
 
-  const activeSuggestions = await listSuggestions({
-    status: "active",
-    sortBy: "popular",
-    currentUserId: profile.id,
-  });
+  const [activeSuggestions, settings] = await Promise.all([
+    listSuggestions({
+      status: "active",
+      sortBy: "popular",
+      currentUserId: profile.id,
+    }),
+    getCommunitySettings(),
+  ]);
 
   let initialDraft: {
     id: string;
@@ -100,8 +107,9 @@ export default async function NewPollPage({
             {initialDraft ? "Edit Draft Poll" : "Create Movie Poll"}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Select 2–12 movies from active suggestions, set a voting deadline,
-            and publish a shareable poll link.
+            Select {settings.min_poll_options}–{settings.max_poll_options}{" "}
+            movies from active suggestions, set a voting deadline, and publish a
+            shareable poll link.
           </p>
         </div>
 
@@ -113,6 +121,7 @@ export default async function NewPollPage({
       <PollBuilder
         activeSuggestions={activeSuggestions}
         initialDraft={initialDraft}
+        settings={settings}
       />
     </div>
   );

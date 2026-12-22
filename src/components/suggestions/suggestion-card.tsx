@@ -7,6 +7,7 @@ import { ArrowBigUp, CheckCircle2, Film, Loader2, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { hasHostAccess } from "@/lib/auth/roles";
 import type { SuggestionWithMeta } from "@/lib/suggestions/rules";
 import { cn } from "@/lib/utils";
 import type { UserRole } from "@/types/database";
@@ -15,6 +16,7 @@ interface SuggestionCardProps {
   suggestion: SuggestionWithMeta;
   currentUserId: string | null;
   currentUserRole: UserRole | null;
+  currentUserBanned?: boolean;
   onToggleUpvote: (suggestionId: string, nextUpvoted: boolean) => Promise<void>;
   onArchive: (suggestionId: string) => Promise<void>;
 }
@@ -32,6 +34,7 @@ export function SuggestionCard({
   suggestion,
   currentUserId,
   currentUserRole,
+  currentUserBanned = false,
   onToggleUpvote,
   onArchive,
 }: SuggestionCardProps) {
@@ -46,15 +49,22 @@ export function SuggestionCard({
 
   const canRemove =
     suggestion.status === "active" &&
+    !currentUserBanned &&
     Boolean(
       currentUserId &&
-        (currentUserId === suggestion.suggested_by || currentUserRole === "host")
+        (currentUserId === suggestion.suggested_by ||
+          hasHostAccess(currentUserRole))
     );
 
   const hasLongOverview = suggestion.overview.length > 150;
 
   async function handleUpvoteClick() {
-    if (!currentUserId || suggestion.status !== "active" || isToggling) {
+    if (
+      !currentUserId ||
+      currentUserBanned ||
+      suggestion.status !== "active" ||
+      isToggling
+    ) {
       return;
     }
     setIsToggling(true);

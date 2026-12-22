@@ -27,6 +27,8 @@ interface ThemeMatchPanelProps {
   theme: string;
   onThemeChange: (nextTheme: string) => void;
   onApplyPool: (tmdbIds: Set<number>) => void;
+  defaultThreshold?: number;
+  aiMatchingEnabled?: boolean;
 }
 
 export function ThemeMatchPanel({
@@ -34,10 +36,10 @@ export function ThemeMatchPanel({
   theme,
   onThemeChange,
   onApplyPool,
+  defaultThreshold = DEFAULT_THEME_MATCH_THRESHOLD,
+  aiMatchingEnabled = true,
 }: ThemeMatchPanelProps) {
-  const [threshold, setThreshold] = useState<number>(
-    DEFAULT_THEME_MATCH_THRESHOLD
-  );
+  const [threshold, setThreshold] = useState<number>(defaultThreshold);
   const [matches, setMatches] = useState<ThemeMatchResult[] | null>(null);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [isEvaluating, setIsEvaluating] = useState(false);
@@ -219,6 +221,7 @@ export function ThemeMatchPanel({
             <Input
               id="ai-theme-input"
               value={theme}
+              disabled={!aiMatchingEnabled}
               onChange={(event) => onThemeChange(event.target.value)}
               placeholder="e.g. Cozy 90s sci-fi, heist thrillers, or rainy-day mysteries"
             />
@@ -236,6 +239,7 @@ export function ThemeMatchPanel({
               type="number"
               min={0}
               max={100}
+              disabled={!aiMatchingEnabled}
               value={threshold}
               onChange={(event) => handleThresholdChange(event.target.value)}
             />
@@ -243,7 +247,9 @@ export function ThemeMatchPanel({
 
           <Button
             type="button"
-            disabled={isEvaluating || activeSuggestions.length === 0}
+            disabled={
+              !aiMatchingEnabled || isEvaluating || activeSuggestions.length === 0
+            }
             onClick={handleEvaluate}
           >
             {isEvaluating ? (
@@ -259,6 +265,12 @@ export function ThemeMatchPanel({
             )}
           </Button>
         </div>
+
+        {!aiMatchingEnabled && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            AI theme matching is currently disabled in Admin Settings.
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">

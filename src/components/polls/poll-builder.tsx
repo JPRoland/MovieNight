@@ -30,6 +30,7 @@ import {
   sampleWeightedWithoutReplacement,
 } from "@/lib/selection/weighted-random";
 import type { SuggestionWithMeta } from "@/lib/suggestions/rules";
+import type { CommunitySettings } from "@/types/database";
 import { cn } from "@/lib/utils";
 
 interface InitialDraftData {
@@ -43,12 +44,16 @@ interface InitialDraftData {
 interface PollBuilderProps {
   activeSuggestions: SuggestionWithMeta[];
   initialDraft?: InitialDraftData | null;
+  settings: CommunitySettings;
 }
 
-function toLocalDatetimeValue(isoString: string | null | undefined): string {
+function toLocalDatetimeValue(
+  isoString: string | null | undefined,
+  defaultDurationHours: number
+): string {
   const date = isoString
     ? new Date(isoString)
-    : new Date(Date.now() + 48 * 60 * 60 * 1000);
+    : new Date(Date.now() + defaultDurationHours * 60 * 60 * 1000);
   if (Number.isNaN(date.getTime())) {
     return "";
   }
@@ -74,12 +79,18 @@ function suggestionToPollOption(
 export function PollBuilder({
   activeSuggestions,
   initialDraft = null,
+  settings,
 }: PollBuilderProps) {
   const router = useRouter();
+  const minOptions = settings.min_poll_options;
+  const maxOptions = settings.max_poll_options;
   const [title, setTitle] = useState(initialDraft?.title ?? "");
   const [theme, setTheme] = useState(initialDraft?.theme ?? "");
   const [closesAtLocal, setClosesAtLocal] = useState(() =>
-    toLocalDatetimeValue(initialDraft?.closesAt)
+    toLocalDatetimeValue(
+      initialDraft?.closesAt,
+      settings.default_poll_duration_hours
+    )
   );
   const [selectedOptions, setSelectedOptions] = useState<PollOptionInput[]>(
     initialDraft?.options ?? []
@@ -88,7 +99,7 @@ export function PollBuilder({
     () => new Set(activeSuggestions.map((item) => item.tmdb_id))
   );
   const [sampleSize, setSampleSize] = useState<number>(() =>
-    Math.min(5, Math.max(2, activeSuggestions.length))
+    Math.min(maxOptions, Math.max(minOptions, Math.min(5, activeSuggestions.length)))
   );
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
@@ -145,12 +156,17 @@ export function PollBuilder({
     setError(null);
     setSelectionNotice(null);
 
-    if (candidatePool.length < 2) {
-      setError("Include at least 2 movies in the candidate pool to roll.");
+    if (candidatePool.length < minOptions) {
+      setError(
+        `Include at least ${minOptions} movies in the candidate pool to roll.`
+      );
       return;
     }
 
-    const clampedSize = Math.min(12, Math.max(2, Math.floor(sampleSize) || 2));
+    const clampedSize = Math.min(
+      maxOptions,
+      Math.max(minOptions, Math.floor(sampleSize) || minOptions)
+    );
     const sampled = sampleWeightedWithoutReplacement(
       candidatePool,
       clampedSize,
@@ -207,7 +223,10 @@ export function PollBuilder({
   }
 
   function addSuggestion(suggestion: SuggestionWithMeta) {
-    if (selectedTmdbIds.has(suggestion.tmdb_id) || selectedOptions.length >= 12) {
+    if (
+      selectedTmdbIds.has(suggestion.tmdb_id) ||
+      selectedOptions.length >= maxOptions
+    ) {
       return;
     }
     setSelectedOptions((prev) => [...prev, suggestionToPollOption(suggestion)]);
@@ -238,8 +257,8 @@ export function PollBuilder({
       return;
     }
 
-    if (selectedOptions.length < 2) {
-      setError("Select at least 2 movies for the poll.");
+    if (selectedOptions.length < minOptions) {
+      setError(`Select at least ${minOptions} movies for the poll.`);
       return;
     }
 
@@ -377,7 +396,7 @@ export function PollBuilder({
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
             <CardTitle className="text-base">
-              Selected Movies ({selectedOptions.length}/12)
+              Selected Movies ({selectedOptions.length}/{maxOptions})
             </CardTitle>
             {selectedOptions.length > 0 && (
               <Button
@@ -385,7 +404,7 @@ export function PollBuilder({
                 variant="ghost"
                 size="sm"
                 className="h-7 px-2 text-xs text-muted-foreground"
-                disabled={candidatePool.length < 2}
+                disabled={candidatePool.length < minOptions}
                 onClick={handleWeightedGenerate}
               >
                 <Dices className="h-3.5 w-3.5" />
@@ -518,6 +537,8 @@ export function PollBuilder({
           activeSuggestions={activeSuggestions}
           theme={theme}
           onThemeChange={setTheme}
+          defaultThreshold={settings.default_ai_threshold}
+          aiMatchingEnabled={settings.ai_matching_enabled}
           onApplyPool={(nextPool) => {
             setPoolTmdbIds(nextPool);
             setSelectionNotice(null);
@@ -552,16 +573,18 @@ export function PollBuilder({
                   htmlFor="poll-sample-size"
                   className="block text-[11px] font-medium text-muted-foreground"
                 >
-                  Movies to Draw (2–12)
+                  Movies to Draw ({minOptions}–{maxOptions})
                 </label>
                 <Input
                   id="poll-sample-size"
                   type="number"
-                  min={2}
-                  max={12}
+                  min={minOptions}
+                  max={maxOptions}
                   value={sampleSize}
                   onChange={(event) =>
-                    setSampleSize(Number.parseInt(event.target.value, 10) || 2)
+                    setSampleSize(
+                      Number.parseInt(event.target.value, 10) || minOptions
+                    )
                   }
                   className="w-24"
                 />
@@ -594,7 +617,7 @@ export function PollBuilder({
             <Button
               type="button"
               variant="secondary"
-              disabled={candidatePool.length < 2}
+              disabled={candidatePool.length < minOptions}
               onClick={handleWeightedGenerate}
             >
               <Dices className="h-4 w-4" />
@@ -712,7 +735,7 @@ export function PollBuilder({
                               size="sm"
                               variant="outline"
                               className="h-7 px-2.5 text-xs"
-                              disabled={selectedOptions.length >= 12}
+                              disabled={selectedOptions.length >= maxOptions}
                               onClick={() => addSuggestion(suggestion)}
                             >
                               <Plus className="h-3.5 w-3.5" />

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { PollVotingView } from "@/components/polls/poll-voting-view";
 import { Button } from "@/components/ui/button";
+import { hasHostAccess } from "@/lib/auth/roles";
 import { getCurrentSession } from "@/lib/auth/session";
 import { getPollDetails } from "@/lib/polls/service";
 
@@ -27,7 +28,7 @@ export default async function PollDetailPage({
     notFound();
   }
 
-  if (details.poll.status === "draft" && profile?.role !== "host") {
+  if (details.poll.status === "draft" && !hasHostAccess(profile?.role)) {
     notFound();
   }
 
@@ -46,6 +47,7 @@ export default async function PollDetailPage({
         initialDetails={details}
         currentUserId={profile?.id ?? null}
         currentUserRole={profile?.role ?? null}
+        currentUserBanned={profile?.is_banned ?? false}
       />
     </div>
   );

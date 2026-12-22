@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { AuthError, requireAuth } from "@/lib/auth/session";
+import { getCommunitySettings } from "@/lib/settings/service";
 import {
+  checkResuggestionCooldown,
+  checkSuggestionQuota,
   mapSuggestionInsertError,
   type SuggestionWithMeta,
 } from "@/lib/suggestions/rules";
@@ -26,8 +29,56 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const movie = await getTmdbMovieDetails(parsed.data.tmdbId);
     const supabase = await createClient();
+    const settings = await getCommunitySettings();
+
+    const { count: userActiveCount, error: countError } = await supabase
+      .from("suggestions")
+      .select("id", { count: "exact", head: true })
+      .eq("suggested_by", profile.id)
+      .eq("status", "active");
+
+    if (countError) {
+      return NextResponse.json(
+        { error: "Failed to check your active suggestion quota." },
+        { status: 500 }
+      );
+    }
+
+    const quota = checkSuggestionQuota({
+      activeCount: userActiveCount ?? 0,
+      maxActiveSuggestionsPerUser: settings.max_active_suggestions_per_user,
+      exemptStaffFromSuggestionLimit:
+        settings.exempt_staff_from_suggestion_limit,
+      actorRole: profile.role,
+    });
+
+    if (!quota.allowed) {
+      return NextResponse.json({ error: quota.error }, { status: 400 });
+    }
+
+    if (settings.resuggestion_cooldown_days > 0) {
+      const { data: latestWatched } = await supabase
+        .from("suggestions")
+        .select("watched_at")
+        .eq("tmdb_id", parsed.data.tmdbId)
+        .eq("status", "watched")
+        .not("watched_at", "is", null)
+        .order("watched_at", { ascending: false })
+        .limit(1)
+        .maybeSingle<{ watched_at: string }>();
+
+      const cooldown = checkResuggestionCooldown({
+        watchedAt: latestWatched?.watched_at,
+        cooldownDays: settings.resuggestion_cooldown_days,
+      });
+
+      if (!cooldown.allowed) {
+        return NextResponse.json({ error: cooldown.error }, { status: 400 });
+      }
+    }
+
+    const movie = await getTmdbMovieDetails(parsed.data.tmdbId);
 
     const { data, error } = await supabase
       .from("suggestions")

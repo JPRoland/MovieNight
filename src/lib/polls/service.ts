@@ -1,3 +1,4 @@
+import { hasHostAccess } from "@/lib/auth/roles";
 import { isSupabaseConfigured } from "@/lib/env";
 import {
   isPollPastDeadline,
@@ -86,7 +87,7 @@ export async function listPolls(options: {
     )
     .order("created_at", { ascending: false });
 
-  if (options.viewerRole !== "host") {
+  if (!hasHostAccess(options.viewerRole)) {
     query = query.in("status", ["open", "closed"]);
   }
 

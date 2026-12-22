@@ -7,6 +7,7 @@ import {
   type ThemeCandidateMovie,
 } from "@/lib/ai/theme-types";
 import { AuthError, requireHost } from "@/lib/auth/session";
+import { getCommunitySettings } from "@/lib/settings/service";
 import { createClient } from "@/lib/supabase/server";
 import type { Suggestion } from "@/types/database";
 
@@ -27,6 +28,14 @@ const themeMatchBodySchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     await requireHost();
+
+    const settings = await getCommunitySettings();
+    if (!settings.ai_matching_enabled) {
+      return NextResponse.json(
+        { error: "AI theme matching is currently disabled by an admin." },
+        { status: 403 }
+      );
+    }
 
     const rawBody = await request.json().catch(() => null);
     const parsed = themeMatchBodySchema.safeParse(rawBody);

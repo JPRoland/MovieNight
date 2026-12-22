@@ -79,15 +79,27 @@ export function validatePollDeadline(
   return { ok: true, closesAtIso: parsed.toISOString() };
 }
 
+export interface PollOptionBounds {
+  minOptions: number;
+  maxOptions: number;
+}
+
 export function validatePollOptions(
-  options: readonly PollOptionInput[]
+  options: readonly PollOptionInput[],
+  bounds: PollOptionBounds = { minOptions: 2, maxOptions: 12 }
 ): { ok: true } | { ok: false; error: string } {
-  if (options.length < 2) {
-    return { ok: false, error: "Select at least 2 movies for a poll." };
+  if (options.length < bounds.minOptions) {
+    return {
+      ok: false,
+      error: `Select at least ${bounds.minOptions} movies for a poll.`,
+    };
   }
 
-  if (options.length > 12) {
-    return { ok: false, error: "A poll can include at most 12 movies." };
+  if (options.length > bounds.maxOptions) {
+    return {
+      ok: false,
+      error: `A poll can include at most ${bounds.maxOptions} movies.`,
+    };
   }
 
   const seenTmdbIds = new Set<number>();

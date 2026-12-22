@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { AuthError, requireHost } from "@/lib/auth/session";
 import { validatePollDeadline, validatePollOptions } from "@/lib/polls/rules";
+import { getCommunitySettings } from "@/lib/settings/service";
 import { createClient } from "@/lib/supabase/server";
 import type { Poll } from "@/types/database";
 
@@ -41,7 +42,11 @@ export async function POST(request: NextRequest) {
     }
 
     const { title, theme, status, closesAt, options } = parsed.data;
-    const optionsCheck = validatePollOptions(options);
+    const settings = await getCommunitySettings();
+    const optionsCheck = validatePollOptions(options, {
+      minOptions: settings.min_poll_options,
+      maxOptions: settings.max_poll_options,
+    });
     if (!optionsCheck.ok) {
       return NextResponse.json({ error: optionsCheck.error }, { status: 400 });
     }
